@@ -18,6 +18,26 @@ The [PostgreSQL integration test](platform/services/payment-service/tests/integr
 
 The second call reports a conflict. The test checks that only one compliance event was recorded. Concurrent requests and replaying an original response by idempotency key are separate cases.
 
+## Payment service architecture
+
+A caller can request a state change through the API. The lookup client only reads payment details. The domain checks transitions before the unit of work commits the payment and its events together.
+
+```mermaid
+flowchart TD
+    Caller[Payment caller] -->|Create or start compliance| API[FastAPI routes]
+    Lookup[Async lookup client] -->|GET payment| API
+    API --> App[Payment application service]
+    App -->|Validate transition| Domain[Payment aggregate]
+    Domain -->|Invalid transition| Reject[HTTP 409 via API]
+    App -->|Load or save| Repo[Payment repository]
+    App -->|Commit accepted changes| UoW[Unit of work]
+    Repo --> Session[SQLAlchemy session]
+    UoW --> Session
+    Session --> DB[(PostgreSQL)]
+```
+
+A lookup timeout leaves the outcome unknown. The client raises a different error for an HTTP 404, so a caller can distinguish an unavailable service from a missing payment.
+
 ## Follow the decision through the code
 
 1. The [HTTP adapter](platform/services/payment-service/app/api/main.py) accepts the request and translates an invalid transition into HTTP 409.
